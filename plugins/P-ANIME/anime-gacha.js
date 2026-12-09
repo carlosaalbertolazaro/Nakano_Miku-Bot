@@ -2,7 +2,7 @@ import { jidNormalizedUser } from '@whiskeysockets/baileys'
 import { fetchRandomCharacter } from '../../lib/jikan.js'
 import { gachaCooldownCache } from '../../lib/caches.js'
 import UserDb from '../../lib/database/UserDb.js'
-import { fetchImageBuffer } from '../../lib/sendImageSafe.js'
+import { sendImageSafe, sendRich } from '../../lib/sendImageSafe.js'
 
 // Mecánica estilo Mudae: .gacha invoca un personaje al azar en el grupo, y el
 // primero en escribir .claim se lo queda. Estado en memoria por chat (mismo
@@ -27,7 +27,7 @@ async function rollCharacter(m, { conn, groupDb }) {
   }
 
   if (pendingRolls.has(m.chat)) {
-    return m.reply(`*『 ⚠️ 』YA HAY UN PERSONAJE ESPERANDO*\n> Alguien tiene que escribir *.claim* antes de que puedas tirar otro.`)
+    return m.reply(`*『 ⚠️ 』YA HAY UN PERSONAJE ESPERANDO*\n> Alguien tiene que escribir *.c* (o *.claim*) antes de que puedas tirar otro.`)
   }
 
   await m.reply(`*『 🎴 』Invocando un personaje...*`)
@@ -46,7 +46,7 @@ async function rollCharacter(m, { conn, groupDb }) {
     const current = pendingRolls.get(m.chat)
     if (current === entry && !entry.claimed) {
       pendingRolls.delete(m.chat)
-      conn.sendMessage(m.chat, { text: `*『 💨 』${character.name} se escapó...*\n> Nadie lo reclamó a tiempo.` }).catch(() => {})
+      sendRich(conn, m.chat, { text: `*『 💨 』${character.name} se escapó...*\n> Nadie lo reclamó a tiempo.` }, { logTag: 'GACHA:huida' })
     }
   }, CLAIM_WINDOW_MS)
 
@@ -58,17 +58,18 @@ async function rollCharacter(m, { conn, groupDb }) {
     `> ${character.rarity.label}\n` +
     `> 💖 ${character.favorites} favoritos en MyAnimeList\n` +
     (character.fromCache ? `> _(Jikan no responde ahora — personaje del caché local)_\n` : '') +
-    `\n> Escribí *.claim* para quedártelo — tenés *${Math.floor(CLAIM_WINDOW_MS / 1000)}s* antes de que se escape.`
+    `\n> Escribí *.c* (o *.claim*) para quedártelo — tenés *${Math.floor(CLAIM_WINDOW_MS / 1000)}s* antes de que se escape.`
 
-  try {
-    const buffer = character.image ? await fetchImageBuffer(character.image) : null
-    if (buffer) {
-      await conn.sendMessage(m.chat, { image: buffer, caption })
-    } else {
-      await m.reply(caption)
-    }
-  } catch {
-    await m.reply(caption)
+  const result = await sendImageSafe(conn, m.chat, {
+    url: character.image,
+    caption,
+    logTag: 'GACHA:spawn',
+  })
+  // Si ni la imagen ni el texto salieron, liberamos el chat para que otro
+  // .gacha no quede bloqueado por un personaje que nadie llegó a ver.
+  if (!result.sent) {
+    clearTimeout(entry.timer)
+    if (pendingRolls.get(m.chat) === entry) pendingRolls.delete(m.chat)
   }
 }
 
@@ -104,20 +105,20 @@ async function claimCharacter(m) {
   await user.save()
 
   await m.reply(
-    `*『 💘 』¡RECLAMADO!*\n> @${jidNormalizedUser(m.sender).split('@')[0]} agregó a *${character.name}* (${character.rarity.label}) a su colección.\n> Usá *.harem* para ver tu colección completa, *.sellwaifu <numero>* para venderlo al bot, o *.listwaifu <numero> <precio>* para publicarlo en *.haremshop* y que otro jugador te lo compre.`,
+    `*『 💘 』¡RECLAMADO!*\n> @${jidNormalizedUser(m.sender).split('@')[0]} agregó a *${character.name}* (${character.rarity.label}) a su colección.\n> Usá *.harem* para ver tu colección, *.duel @alguien* para pelear con cartas, o *.sellwaifu <numero>* para venderlo.`,
     { mentions: [m.sender] }
   )
 }
 
 const handler = async (m, ctx) => {
-  if (['claim', 'reclamar'].includes(ctx.command)) return claimCharacter(m)
+  if (['claim', 'reclamar', 'c'].includes(ctx.command)) return claimCharacter(m)
   return rollCharacter(m, ctx)
 }
 
-handler.help = ['gacha', 'claim']
-handler.desc = 'Invoca un personaje de anime al azar. El primero en escribir *.claim* se lo queda — después lo podés vender (.sellwaifu) o publicarlo en el mercado (.haremshop) para ganar monedas.'
+handler.help = ['gacha', 'c']
+handler.desc = 'Invoca un personaje de anime al azar con .gacha/.rw. El primero en escribir .c (o .claim) se lo queda; después puede pelear en .duel, venderse (.sellwaifu) o publicarse (.haremshop).'
 handler.tags = ['anime']
-handler.command = ['gacha', 'roll', 'rollwaifu', 'rw', 'waifu', 'claim', 'reclamar']
+handler.command = ['gacha', 'roll', 'rollwaifu', 'rw', 'waifu', 'claim', 'reclamar', 'c']
 handler.groupOnly = true
 
 export default handler

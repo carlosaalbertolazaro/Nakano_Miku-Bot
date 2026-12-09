@@ -1,6 +1,7 @@
 import { fetchRandomPokemon, generateSilhouette } from '../../lib/pokeapi.js'
 import UserDb from '../../lib/database/UserDb.js'
-import { fetchImageBuffer } from '../../lib/sendImageSafe.js'
+import { sendImageSafe, sendRich } from '../../lib/sendImageSafe.js'
+import chalk from 'chalk'
 
 // Spawns automáticos estilo Pokétwo: cada grupo tiene su propio contador de
 // mensajes y un umbral aleatorio; al alcanzarlo aparece un Pokémon salvaje en
@@ -36,22 +37,26 @@ async function trySpawn(chat, conn) {
   let pokemon
   try {
     pokemon = await fetchRandomPokemon()
-  } catch {
-    return // fallo silencioso: un spawn automático que falla no debe interrumpir el chat
+  } catch (error) {
+    console.error(chalk.bold.yellow('[POKEMON SPAWN]'), `No se pudo obtener el Pokémon: ${error.message}`)
+    return
   }
-  if (!pokemon.image) return
 
   let silhouette = null
-  try { silhouette = await generateSilhouette(pokemon.image) } catch {}
+  if (pokemon.image) {
+    try { silhouette = await generateSilhouette(pokemon.image) } catch (error) {
+      console.error(chalk.bold.yellow('[POKEMON SPAWN]'), `Silueta falló, se usará la imagen original: ${error.message}`)
+    }
+  }
 
   const entry = { pokemon, caught: false, timer: null }
   entry.timer = setTimeout(() => {
     const current = pendingSpawns.get(chat)
     if (current === entry && !entry.caught) {
       pendingSpawns.delete(chat)
-      conn.sendMessage(chat, {
+      sendRich(conn, chat, {
         text: `*『 💨 』¡El Pokémon salvaje huyó!*\n> Era *${pokemon.nameEs}*. Nadie lo atrapó a tiempo.`
-      }).catch(() => {})
+      }, { logTag: 'POKEMON:huida' })
     }
   }, CATCH_WINDOW_MS)
 
@@ -61,15 +66,20 @@ async function trySpawn(chat, conn) {
     `> ¿Quién es este Pokémon?\n` +
     `> Escribí *.catch <nombre>* para atraparlo — tenés *${Math.floor(CATCH_WINDOW_MS / 1000)}s*.`
 
-  try {
-    if (silhouette) {
-      await conn.sendMessage(chat, { image: silhouette, caption })
-    } else {
-      const buffer = await fetchImageBuffer(pokemon.image)
-      if (buffer) await conn.sendMessage(chat, { image: buffer, caption })
-      else await conn.sendMessage(chat, { text: caption })
-    }
-  } catch {}
+  // Si ni la imagen ni el texto de respaldo logran salir, no dejamos el
+  // "huyó" colgado para un Pokémon que nadie llegó a ver.
+  const result = await sendImageSafe(conn, chat, {
+    buffer: silhouette,
+    url: silhouette ? null : pokemon.image,
+    caption,
+    logTag: 'POKEMON:spawn',
+  })
+
+  if (!result.sent) {
+    clearTimeout(entry.timer)
+    if (pendingSpawns.get(chat) === entry) pendingSpawns.delete(chat)
+    console.error(chalk.bold.red('[POKEMON SPAWN]'), 'No se pudo enviar el aviso del Pokémon salvaje.')
+  }
 }
 
 async function catchPokemon(m, { text }) {
@@ -140,7 +150,8 @@ handler.all = async function (m, { conn, groupDb }) {
   if (count >= spawnThresholds.get(m.chat)) {
     messageCounters.set(m.chat, 0)
     spawnThresholds.set(m.chat, nextThreshold())
-    trySpawn(m.chat, conn).catch(() => {})
+    trySpawn(m.chat, conn).catch(error =>
+      console.error(chalk.bold.red('[POKEMON SPAWN]'), error.stack || error.message))
   } else {
     messageCounters.set(m.chat, count)
   }

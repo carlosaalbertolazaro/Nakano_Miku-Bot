@@ -1,9 +1,10 @@
-import axios from 'axios'
-import { akinator, THEMES, ANSWERS } from '../../lib/Akinator.js'
 import config from '../../config.js'
+import { akinator, THEMES, ANSWERS } from '../../lib/Akinator.js'
+import { sendImageSafe, sendRich } from '../../lib/sendImageSafe.js'
 
 const sessions = new Map()
 const TIMEOUT_MS = 5 * 60 * 1000
+const TEMA_IMAGE = 'https://i.ibb.co/35S18d98/1535456306-275056-1535472304-noticia-normal.jpg'
 
 function sessionKey(chatId, userId) { return `${chatId}:${userId}` }
 
@@ -13,183 +14,195 @@ function clearSession(key) {
   sessions.delete(key)
 }
 
-async function getBuffer(url) {
-  try {
-    if (!url) return null
-
-    const res = await axios.get(url, {
-      responseType: 'arraybuffer',
-      timeout: 10000,
-      headers: {
-        'User-Agent': 'Mozilla/5.0'
-      }
-    })
-
-    const type = res.headers['content-type'] || ''
-
-    if (!type.startsWith('image/')) return null
-
-    const buffer = Buffer.from(res.data)
-
-    if (!Buffer.isBuffer(buffer) || !buffer.length) return null
-
-    return buffer
-  } catch {
-    return null
-  }
+function footer() {
+  return global.botname || config.botName
 }
 
-function getBtnId(m) {
-  return (
-    m.message?.listResponseMessage?.singleSelectReply?.selectedRowId ||
-    m.message?.buttonsResponseMessage?.selectedButtonId ||
-    m.message?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson
-      ? (() => { try { return JSON.parse(m.message?.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson)?.id } catch { return '' } })()
-      : '' ||
-    m.message?.templateButtonReplyMessage?.selectedId ||
-    ''
-  )
+function norm(text) {
+  return String(text || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9 ]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function esComando(text) {
+  return config.prefix.test(String(text || '').trim())
+}
+
+function listaBotones(text, rows) {
+  return [{
+    text,
+    sections: [{
+      title: '✧ Tu respuesta ✧',
+      rows,
+    }],
+  }]
+}
+
+function enviarTextoConBotones(conn, m, caption, buttons, logTag) {
+  const payload = {
+    text: caption,
+    footer: footer(),
+    buttons,
+    headerType: 1,
+  }
+  return sendRich(conn, m.chat, payload, { quoted: m, logTag })
+    .then(ok => ok ? true : sendRich(conn, m.chat, { text: caption }, { quoted: m, logTag: `${logTag}:plano` }))
 }
 
 async function enviarTemas(conn, m) {
-  const buf = await getBuffer('https://i.ibb.co/35S18d98/1535456306-275056-1535472304-noticia-normal.jpg')
-  const text = `*🎩 ¡Hola! Soy Akinator, el genio de la web.*\n\n`
-             + `> Pensá en un personaje famoso (anime, película, serie, real...), un animal o un objeto.\n`
-             + `> _Con solo unas pocas preguntas, lo adivinaré._\n\n`
-             + `> 🧠 *¿Listo? Elegí un tema para comenzar:*`
+  const text = `*🎩 ¡Hola! Soy Akinator, el genio de la web.*\n\n` +
+    `> Pensá en un personaje famoso (anime, película, serie, real...), un animal o un objeto.\n` +
+    `> _Con solo unas pocas preguntas, lo adivinaré._\n\n` +
+    `> 🧠 *¿Listo? Elegí un tema para comenzar:*\n` +
+    `> 1️⃣ Personaje · 2️⃣ Animal · 3️⃣ Objeto (inglés)\n` +
+    `> _Podés tocar la lista o responder con el número._`
 
-  await conn.sendMessage(m.chat, {
-    ...(buf ? { image: buf, caption: text } : { text: text }),
-    footer: global.botname || config.botName,
-    buttons: [{
-      text: 'Elegir tema 🎯',
-      sections: [{
-        title: '✧ Temas disponibles ✧',
-        rows: [
-          { title: '🧑 Personaje', description: 'Anime, serie, película, real...', id: 'aki_tema_personaje' },
-          { title: '🐾 Animal',    description: 'Cualquier animal',               id: 'aki_tema_animal' },
-          { title: '📦 Objeto',    description: 'Objetos y cosas',                id: 'aki_tema_objeto' },
-        ]
-      }]
-    }],
-    headerType: buf ? 4 : 1
-  }, { quoted: m })
+  const buttons = listaBotones('Elegir tema 🎯', [
+    { title: '🧑 Personaje', description: 'Anime, serie, película, real...', id: 'aki_tema_personaje' },
+    { title: '🐾 Animal', description: 'Cualquier animal', id: 'aki_tema_animal' },
+    { title: '📦 Objeto', description: 'Objetos y cosas (preguntas en inglés)', id: 'aki_tema_objeto' },
+  ])
+
+  await sendImageSafe(conn, m.chat, {
+    url: TEMA_IMAGE,
+    caption: text,
+    quoted: m,
+    extra: { footer: footer(), buttons },
+    imageExtra: { headerType: 4 },
+    textExtra: { headerType: 1 },
+    logTag: 'AKINATOR:temas',
+  })
+}
+
+function captionPregunta(game) {
+  const step = game.getStep()
+  const progression = game.getProgression()
+  return `*┏━━•❈ 🎩 AKINATOR ❈•━━┓*\n\n` +
+    `> 🧠 *Paso:* ${step}\n` +
+    `> 📊 *Confianza:* ${progression.toFixed(1)}%\n\n` +
+    `> ❓ *${game.getQuestion()}*\n\n` +
+    `> 1️⃣ Sí · 2️⃣ No · 3️⃣ No sé\n` +
+    `> 4️⃣ Probablemente · 5️⃣ Probablemente no\n` +
+    `${step > 0 ? '> ↩️ *atrás* para volver\n' : ''}` +
+    `> 🛑 *salir* para terminar\n\n` +
+    `> _Tocá la lista o respondé con el número/palabra._\n` +
+    `*┗━━━━•❅•°•❈•°•❅•━━━━┛*`
 }
 
 async function enviarPregunta(conn, m, game) {
-  const step        = game.getStep()
-  const progression = game.getProgression()
-
   const rows = [
-    { title: '✅ Sí',               description: '', id: 'aki_yes' },
-    { title: '❌ No',               description: '', id: 'aki_no' },
-    { title: '🤷 No sé',            description: '', id: 'aki_idk' },
-    { title: '🟡 Probablemente',    description: '', id: 'aki_probably' },
+    { title: '✅ Sí', description: '', id: 'aki_yes' },
+    { title: '❌ No', description: '', id: 'aki_no' },
+    { title: '🤷 No sé', description: '', id: 'aki_idk' },
+    { title: '🟡 Probablemente', description: '', id: 'aki_probably' },
     { title: '🟠 Probablemente no', description: '', id: 'aki_probablynot' },
   ]
-
-  if (step > 0) rows.push({ title: '↩️ Atrás', description: 'Volver a la pregunta anterior', id: 'aki_back' })
+  if (game.getStep() > 0) rows.push({ title: '↩️ Atrás', description: 'Volver a la pregunta anterior', id: 'aki_back' })
   rows.push({ title: '🛑 Salir', description: 'Terminar la partida', id: 'aki_stop' })
 
-  await conn.sendMessage(m.chat, {
-    text: `*┏━━•❈ 🎩 AKINATOR ❈•━━┓*\n\n`
-        + `> 🧠 *Paso:* ${step}\n`
-        + `> 📊 *Confianza:* ${progression.toFixed(1)}%\n\n`
-        + `> ❓ *${game.getQuestion()}*\n\n`
-        + `*┗━━━━•❅•°•❈•°•❅•━━━━┛*`,
-    footer: global.botname || config.botName,
-    buttons: [{
-      text: 'Responder 💬',
-      sections: [{
-        title: '✧ Tu respuesta ✧',
-        rows
-      }]
-    }],
-    headerType: 1
-  }, { quoted: m })
+  await enviarTextoConBotones(conn, m, captionPregunta(game), listaBotones('Responder 💬', rows), 'AKINATOR:pregunta')
 }
 
 async function enviarProposicion(conn, m, prop) {
-  const buf = await getBuffer(prop.photo)
-  const text = `*┏━━•❈ 🎩 ¡LO SÉ! ❈•━━┓*\n\n`
-             + `> 🎯 *Creo que es...*\n`
-             + `> 👤 *${prop.name}*\n`
-             + `> 📝 ${prop.description || ''}\n\n`
-             + `*┗━━━━•❅•°•❈•°•❅•━━━━┛*`
+  const text = `*┏━━•❈ 🎩 ¡LO SÉ! ❈•━━┓*\n\n` +
+    `> 🎯 *Creo que es...*\n` +
+    `> 👤 *${prop.name}*\n` +
+    `> 📝 ${prop.description || ''}\n\n` +
+    `> 1️⃣ ¡Sí, es ese! · 2️⃣ No es ese\n` +
+    `*┗━━━━•❅•°•❈•°•❅•━━━━┛*`
 
-  await conn.sendMessage(m.chat, {
-    ...(buf ? { image: buf, caption: text } : { text: text }),
-    footer: global.botname || config.botName,
-    buttons: [{
-      text: '¿Es correcto? 🤔',
-      sections: [{
-        title: '✧ ¿Acerté? ✧',
-        rows: [
-          { title: '✅ ¡Sí, es ese!', description: 'Akinator ganó',    id: 'aki_si_es' },
-          { title: '❌ No es ese',    description: 'Esta vez perdiste', id: 'aki_no_es' },
-        ]
-      }]
-    }],
-    headerType: buf ? 4 : 1
-  }, { quoted: m })
+  const buttons = listaBotones('¿Es correcto? 🤔', [
+    { title: '✅ ¡Sí, es ese!', description: 'Akinator ganó', id: 'aki_si_es' },
+    { title: '❌ No es ese', description: 'Esta vez perdiste', id: 'aki_no_es' },
+  ])
+
+  await sendImageSafe(conn, m.chat, {
+    url: prop.photo,
+    caption: text,
+    quoted: m,
+    extra: { footer: footer(), buttons },
+    imageExtra: { headerType: 4 },
+    textExtra: { headerType: 1 },
+    logTag: 'AKINATOR:propuesta',
+  })
 }
 
-const handler = async (m, { conn, command, usedPrefix }) => {
-  const chatId = m.chat
-  const userId = m.sender
-  const key    = sessionKey(chatId, userId)
+function mapTema(accion) {
+  return {
+    aki_tema_personaje: { theme: THEMES.Character, label: 'personaje (anime, serie, película, real...)' },
+    aki_tema_animal: { theme: THEMES.Animals, label: 'animal' },
+    aki_tema_objeto: { theme: THEMES.Objects, label: 'objeto' },
+  }[accion] || null
+}
 
-  const btnId  = getBtnId(m)
-  const esBoton = !!btnId
+// Las listas nativas de WhatsApp no responden en todas las versiones/cuentas.
+// Este mapa permite jugar escribiendo el número o la palabra, sin depender del
+// toque del botón.
+function mapTextoAAccion(texto, state) {
+  const t = norm(texto)
+  if (!t) return null
 
-  if (['akinator', 'aki'].includes(command) && !esBoton) {
-    if (sessions.has(key)) {
-      return m.reply(`*『 🎩 』YA EN JUEGO.*\n> Ya tenés una partida activa. Respondé con la lista o usá *${usedPrefix}akistop* para salir.`)
-    }
-    await enviarTemas(conn, m)
-    sessions.set(key, { state: 'choosing_theme', timer: setTimeout(() => clearSession(key), TIMEOUT_MS) })
-    return
+  if (state === 'choosing_theme') {
+    if (['1', 'personaje', 'personajes', 'character'].includes(t)) return 'aki_tema_personaje'
+    if (['2', 'animal', 'animales'].includes(t)) return 'aki_tema_animal'
+    if (['3', 'objeto', 'objetos', 'object'].includes(t)) return 'aki_tema_objeto'
+    return null
   }
 
-  if (command === 'akistop' && !esBoton) {
-    if (!sessions.has(key)) return m.reply(`*『 ❕ 』SIN PARTIDA.*\n> No tenés ninguna partida activa.`)
-    clearSession(key)
-    return m.reply(`*『 🛑 』PARTIDA TERMINADA.*\n> Tu sesión de Akinator fue cerrada.`)
+  if (state === 'proposing') {
+    if (['1', 'si', 'sí', 'es ese', 'correcto', 'acerto', 'acertaste'].includes(t)) return 'aki_si_es'
+    if (['2', 'no', 'no es', 'no es ese', 'incorrecto', 'fallaste'].includes(t)) return 'aki_no_es'
+    return null
   }
 
-  if (!esBoton) return
+  if (state === 'playing') {
+    if (['1', 'si', 'sí', 'yes'].includes(t)) return 'aki_yes'
+    if (['2', 'no'].includes(t)) return 'aki_no'
+    if (['3', 'nose', 'no se', 'idk'].includes(t)) return 'aki_idk'
+    if (['4', 'probablemente', 'prob', 'probable'].includes(t)) return 'aki_probably'
+    if (['5', 'probablemente no', 'probablementeno', 'prob no'].includes(t)) return 'aki_probablynot'
+    if (['atras', 'volver', 'back', 'b'].includes(t)) return 'aki_back'
+    if (['salir', 'stop', 'terminar', 'cancelar'].includes(t)) return 'aki_stop'
+  }
 
-  const session = sessions.get(key)
-  if (!session) return
+  return null
+}
 
-  if (session.timer) { clearTimeout(session.timer); session.timer = null }
+const answerMap = {
+  aki_yes: ANSWERS.Yes,
+  aki_no: ANSWERS.No,
+  aki_idk: ANSWERS.IDontKnow,
+  aki_probably: ANSWERS.Probably,
+  aki_probablynot: ANSWERS.ProbablyNot,
+}
+
+async function procesarAccion(conn, m, key, session, accion) {
+  const resetTimer = () => {
+    if (session.timer) clearTimeout(session.timer)
+    session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+  }
 
   if (session.state === 'choosing_theme') {
-    const temaMap = {
-      aki_tema_personaje: { theme: THEMES.Character, label: 'personaje (anime, serie, película, real...)' },
-      aki_tema_animal:    { theme: THEMES.Animals,   label: 'animal' },
-      aki_tema_objeto:    { theme: THEMES.Objects,   label: 'objeto' },
-    }
+    const tema = mapTema(accion)
+    if (!tema) return resetTimer()
 
-    if (!(btnId in temaMap)) {
-      session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
-      return
-    }
-
-    const { theme, label } = temaMap[btnId]
-    await m.reply(`*『 ⏳ 』Iniciando Akinator...*\n> _Pensá en un ${label}._`)
+    await m.reply(`*『 ⏳ 』Iniciando Akinator...*\n> _Pensá en un ${tema.label}._`)
 
     let game
     try {
-      game = await akinator('es', theme)
-    } catch (e) {
+      game = await akinator('es', tema.theme)
+    } catch (error) {
       clearSession(key)
-      return m.reply(`*『 ❌ 』ERROR.*\n> No se pudo conectar con Akinator: ${e.message}`)
+      return m.reply(`*『 ❌ 』ERROR.*\n> No se pudo conectar con Akinator: ${error.message}`)
     }
 
     session.state = 'playing'
-    session.game  = game
-    session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+    session.game = game
+    resetTimer()
     await enviarPregunta(conn, m, game)
     return
   }
@@ -197,83 +210,127 @@ const handler = async (m, { conn, command, usedPrefix }) => {
   if (session.state === 'playing') {
     const game = session.game
 
-    if (btnId === 'aki_stop') {
+    if (accion === 'aki_stop') {
       clearSession(key)
       return m.reply(`*『 🛑 』PARTIDA TERMINADA.*\n> Akinator no pudo adivinar tu personaje... ¡esta vez! 😏`)
     }
 
-    if (btnId === 'aki_back') {
+    if (accion === 'aki_back') {
       try {
         await game.back()
-        session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+        resetTimer()
         await enviarPregunta(conn, m, game)
       } catch {
-        session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+        resetTimer()
         await m.reply(`*『 ❕ 』No podés retroceder más.*`)
       }
       return
     }
 
-    const answerMap = {
-      aki_yes:         ANSWERS.Yes,
-      aki_no:          ANSWERS.No,
-      aki_idk:         ANSWERS.IDontKnow,
-      aki_probably:    ANSWERS.Probably,
-      aki_probablynot: ANSWERS.ProbablyNot,
-    }
-
-    if (!(btnId in answerMap)) {
-      session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
-      return
-    }
+    if (!(accion in answerMap)) return resetTimer()
 
     let result
     try {
-      result = await game.answer(answerMap[btnId])
-    } catch (e) {
+      result = await game.answer(answerMap[accion])
+    } catch (error) {
       clearSession(key)
-      return m.reply(`*『 ❌ 』ERROR.*\n> ${e.message}`)
+      return m.reply(`*『 ❌ 』ERROR.*\n> ${error.message}`)
+    }
+
+    // Akinator se rinde (ko) cuando no puede adivinar: hay que cerrar la
+    // partida en vez de seguir pidiendo respuestas para siempre.
+    if (result.ko) {
+      clearSession(key)
+      return m.reply(`*『 🤔 』¡GANASTE VOS!*\n> Akinator se rindió, no pudo adivinar tu personaje. ¡Sos único! 🏆`)
     }
 
     if (result.won && result.proposition) {
       session.state = 'proposing'
-      session.prop  = result.proposition
-      session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+      session.prop = result.proposition
+      resetTimer()
       await enviarProposicion(conn, m, result.proposition)
       return
     }
 
-    session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+    resetTimer()
     await enviarPregunta(conn, m, game)
     return
   }
 
   if (session.state === 'proposing') {
-    if (btnId === 'aki_si_es') {
+    if (accion === 'aki_si_es') {
       const prop = session.prop
       clearSession(key)
-      const buf = await getBuffer(prop?.photo)
-      const text = `*『 🎉 』¡LO SABÍA!*\n> Akinator siempre gana 😏\n> 👤 *${prop?.name}*`
-      return conn.sendMessage(m.chat, {
-        ...(buf ? { image: buf, caption: text } : { text: text }),
-        footer: global.botname || config.botName,
-        headerType: buf ? 4 : 1
-      }, { quoted: m })
+      await sendImageSafe(conn, m.chat, {
+        url: prop?.photo,
+        caption: `*『 🎉 』¡LO SABÍA!*\n> Akinator siempre gana 😏\n> 👤 *${prop?.name}*`,
+        quoted: m,
+        logTag: 'AKINATOR:acierto',
+      })
+      return
     }
 
-    if (btnId === 'aki_no_es') {
+    if (accion === 'aki_no_es') {
       clearSession(key)
       return m.reply(`*『 🤔 』¡Esta vez ganaste vos!*\n> Akinator no pudo adivinar tu personaje. ¡Sos único! 🏆`)
     }
 
-    session.timer = setTimeout(() => clearSession(key), TIMEOUT_MS)
+    resetTimer()
   }
 }
 
-handler.help       = ['akinator']
-handler.desc       = 'El genio adivina en qué personaje, animal u objeto estás pensando.'
-handler.tags       = ['juegos']
-handler.command    = [
+const handler = async (m, { conn, command }) => {
+  const key = sessionKey(m.chat, m.sender)
+
+  if (['akinator', 'aki'].includes(command)) {
+    if (sessions.has(key)) {
+      return m.reply(`*『 🎩 』YA EN JUEGO.*\n> Ya tenés una partida activa. Respondé con la lista/número o usá *.akistop* para salir.`)
+    }
+    // La sesión se registra antes de enviar la imagen: si el jugador responde
+    // rápido (o el envío tarda), la respuesta no se pierde por no encontrar
+    // sesión todavía.
+    sessions.set(key, { state: 'choosing_theme', timer: setTimeout(() => clearSession(key), TIMEOUT_MS) })
+    await enviarTemas(conn, m)
+    return
+  }
+
+  if (command === 'akistop') {
+    if (!sessions.has(key)) return m.reply(`*『 ❕ 』SIN PARTIDA.*\n> No tenés ninguna partida activa.`)
+    clearSession(key)
+    return m.reply(`*『 🛑 』PARTIDA TERMINADA.*\n> Tu sesión de Akinator fue cerrada.`)
+  }
+
+  const session = sessions.get(key)
+  if (!session) return
+  if (session.timer) { clearTimeout(session.timer); session.timer = null }
+
+  await procesarAccion(conn, m, key, session, command)
+}
+
+// Respaldo por texto: si la lista nativa no responde, el jugador puede
+// escribir "1", "sí", "atrás", etc. Solo actúa sobre la sesión de quien
+// escribe, y nunca sobre comandos con prefijo ni respuestas de botón.
+handler.all = async (m, ctx) => {
+  if (m.fromMe || m.isBaileys || !m.sender || !m.message) return
+  if (m.responseId) return
+  const body = String(m.body || '').trim()
+  if (!body || esComando(body)) return
+
+  const key = sessionKey(m.chat, m.sender)
+  const session = sessions.get(key)
+  if (!session) return
+
+  const accion = mapTextoAAccion(body, session.state)
+  if (!accion) return
+
+  if (session.timer) { clearTimeout(session.timer); session.timer = null }
+  await procesarAccion(ctx.conn, m, key, session, accion)
+}
+
+handler.help = ['akinator']
+handler.desc = 'El genio adivina en qué personaje, animal u objeto estás pensando. Se puede jugar con botones o escribiendo números.'
+handler.tags = ['juegos']
+handler.command = [
   'akinator', 'aki', 'akistop',
   'aki_tema_personaje', 'aki_tema_animal', 'aki_tema_objeto',
   'aki_yes', 'aki_no', 'aki_idk', 'aki_probably', 'aki_probablynot',

@@ -6,7 +6,9 @@ const handler = async (m, { conn, usedPrefix, command }) => {
 handler.help = ['link']
 handler.desc = 'Obtener el link de invitación del grupo.'
 handler.tags = ['group']
-handler.command = ['link', 'invitar', 'invite']
+// `invitar` pertenece a grupo-add.js (agregar a alguien por número); acá se
+// evita el choque de comandos usando solo alias de enlace.
+handler.command = ['link', 'enlace', 'linkgrupo', 'invite']
 handler.groupOnly = true
 handler.adminOnly = true
 handler.noRegister = true

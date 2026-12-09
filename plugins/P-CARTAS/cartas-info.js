@@ -1,6 +1,6 @@
 import UserDb from '../../lib/database/UserDb.js'
 import { CARD_RARITY_TIERS } from '../../lib/ygo.js'
-import { fetchImageBuffer } from '../../lib/sendImageSafe.js'
+import { sendImageSafe } from '../../lib/sendImageSafe.js'
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   const idx = parseInt(args[0])
@@ -25,16 +25,12 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
     `> ${label}\n` +
     `> 📅 Obtenida: ${fecha}\n`
 
-  try {
-    const buffer = card.image ? await fetchImageBuffer(card.image) : null
-    if (buffer) {
-      await conn.sendMessage(m.chat, { image: buffer, caption }, { quoted: m })
-    } else {
-      await m.reply(caption)
-    }
-  } catch {
-    await m.reply(caption)
-  }
+  await sendImageSafe(conn, m.chat, {
+    url: card.image,
+    caption,
+    quoted: m,
+    logTag: 'CARTAS:info',
+  })
 }
 
 handler.help = ['cartainfo <numero>']

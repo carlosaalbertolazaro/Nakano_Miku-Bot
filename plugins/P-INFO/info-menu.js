@@ -1,8 +1,50 @@
+import { readFile } from 'node:fs/promises'
 import config from '../../config.js'
 import { plugins } from '../../handler.js'
-import { ROLEPLAY_ACTION_COUNT, ROLEPLAY_MENU_PAGES } from '../../lib/roleplayCatalog.js'
+import { fetchImageBuffer, sendImageSafe } from '../../lib/sendImageSafe.js'
 
 const START_TIME = Date.now()
+
+// Las 6 imágenes viven dentro del repo (assets/menu). Antes se bajaban de
+// ibb.co en cada arranque: esas URLs se volvieron lentas/inestables y el
+// .menu terminaba sin foto (o esperando 12s) cuando el CDN no respondía.
+// Se leen del disco y se cachean una sola vez; las URLs remotas quedan solo
+// como respaldo si alguien borra los assets.
+const IMAGENES_LOCALES = ['miku-1.jpg', 'miku-2.jpg', 'miku-3.jpg', 'miku-4.jpg', 'miku-5.jpg', 'miku-6.jpg']
+const IMAGENES_REMOTAS = [
+  'https://i.ibb.co/ZQRx7YG/09ed7487d4247be8c312d028b745bc6e.jpg',
+  'https://i.ibb.co/G3byH4TP/37f2fc6336a20e75bd75d43656e6e2b0.jpg',
+  'https://i.ibb.co/Pv7yCCgj/77739e7093a20cf6acdbb55ed94431b3.jpg',
+  'https://i.ibb.co/RTJx2GQb/66639a2c62e24b6433dab377a5661e84.jpg',
+  'https://i.ibb.co/5WqBpQ1f/4c5d5a900adcb5a7ff64dd3ff8d7d35c.jpg',
+  'https://i.ibb.co/9kjZrTHQ/abf465e6523544acbccb7bfad878be56-1.jpg',
+]
+const imageBufferCache = new Map()
+
+async function leerImagenLocal(fileName) {
+  if (imageBufferCache.has(fileName)) return imageBufferCache.get(fileName)
+  try {
+    const buffer = await readFile(new URL(`../../assets/menu/${fileName}`, import.meta.url))
+    if (buffer?.length) {
+      imageBufferCache.set(fileName, buffer)
+      return buffer
+    }
+  } catch {}
+  return null
+}
+
+async function getRandomMenuImage() {
+  const fileName = IMAGENES_LOCALES[Math.floor(Math.random() * IMAGENES_LOCALES.length)]
+  const local = await leerImagenLocal(fileName)
+  if (local) return local
+
+  if (!IMAGENES_REMOTAS.length) return null
+  const url = IMAGENES_REMOTAS[Math.floor(Math.random() * IMAGENES_REMOTAS.length)]
+  if (imageBufferCache.has(url)) return imageBufferCache.get(url)
+  const buffer = await fetchImageBuffer(url)
+  if (buffer) imageBufferCache.set(url, buffer)
+  return buffer
+}
 
 const ETIQUETAS = {
   info:          'ℹ️  Información',
@@ -65,7 +107,7 @@ const ALIAS_CATEGORIA = {
   anime: ['anime', 'gacha', 'waifu', 'waifus'],
   pokemon: ['pokemon'],
   cartas: ['cartas', 'yugioh', 'yugi'],
-  roleplay: ['roleplay', 'rol', 'interaccion', 'reacciones'],
+  roleplay: ['roleplay', 'rol', 'interaccion'],
   ia: ['ia', 'ai', 'asistente', 'miku'],
   otros: ['otros', 'other'],
 }
@@ -92,47 +134,19 @@ function getOrdenActivo(isOwner, groupDb) {
   return { categorias, total, ordenFinal }
 }
 
-function parsePage(value) {
-  return /^\d+$/.test(String(value || '')) && Number(value) > 0 ? Number(value) : 1
-}
-
-export function buildRoleplayMenu(page = 1, prefix = '.') {
-  const pageCount = ROLEPLAY_MENU_PAGES.length
-  const currentPage = Math.min(Math.max(page, 1), pageCount)
-  const data = ROLEPLAY_MENU_PAGES[currentPage - 1]
-  const lines = data.actions.map(aliases =>
-    `• ${aliases.map(command => `*${prefix}${command}*`).join(' / ')}`,
-  ).join('\n')
-  const navigation = []
-  if (currentPage > 1) navigation.push(`◀️ *${prefix}menu rol ${currentPage - 1}*`)
-  if (currentPage < pageCount) navigation.push(`▶️ *${prefix}menu rol ${currentPage + 1}*`)
-  navigation.push(`🔙 *${prefix}menu*`)
-
-  return `*${data.title.toUpperCase()}*\n` +
-    `*ROLEPLAY · ${currentPage}/${pageCount} · ${ROLEPLAY_ACTION_COUNT} acciones*\n\n` +
-    `${lines}\n\n` +
-    `> Para interactuar: *${prefix}kill @usuario* o respondé a un mensaje.\n` +
-    `> Las acciones individuales, como *${prefix}cry* o *${prefix}dance*, no necesitan mención.\n\n` +
-    navigation.map(line => `> ${line}`).join('\n')
-}
-
 // Mensajes de texto plano únicamente. Los botones/listas nativas de WhatsApp
 // (nativeFlowMessage, buttons:[{sections}]) dejaron de ser confiables para
 // cuentas/números no verificados como negocio — a veces no responden al
 // toque, a veces el destinatario ve "mensaje no compatible con tu versión de
 // WhatsApp". Texto plano funciona siempre, sin importar la versión del
 // cliente. Los atajos .menu1..menu20 ya existían como comandos de texto.
-async function enviarSubmenu(conn, m, tag, isOwner, usedPrefix, groupDb, page = 1) {
+async function enviarSubmenu(conn, m, tag, isOwner, usedPrefix, groupDb) {
   const { categorias } = getOrdenActivo(isOwner, groupDb)
   const comandos = categorias[tag]
   if (!comandos?.length) return m.reply(`*『 ❌ 』Sin comandos activos en esta categoría.*`)
 
   const nombreCat = ETIQUETAS[tag] || ETIQUETAS.otros
   const prefix = usedPrefix || '.'
-
-  // El listado de roleplay se mantiene separado para no volver a meter todas
-  // las acciones dentro de una sola descripción de categoría.
-  if (tag === 'roleplay') return m.reply(buildRoleplayMenu(page, prefix))
 
   let caption = `*┏━━•❈ ${nombreCat.toUpperCase()} ❈•━━┓*\n\n`
   for (const { cmd, desc } of comandos) {
@@ -143,15 +157,20 @@ async function enviarSubmenu(conn, m, tag, isOwner, usedPrefix, groupDb, page = 
   caption += `*┗━━━━•❅•°•❈•°•❅•━━━━┛*\n\n`
   caption += `> 🔙 Escribí *${prefix}menu* para volver al menú principal.`
 
-  return m.reply(caption)
+  const imageBuffer = await getRandomMenuImage()
+
+  // sendImageSafe baja/valida la imagen y cae a texto si el envío se cuelga.
+  // Antes un sendMessage sin timeout podía dejar el menú sin responder.
+  await sendImageSafe(conn, m.chat, {
+    buffer: imageBuffer,
+    caption,
+    quoted: m,
+    logTag: 'MENU',
+  })
 }
 
 const handler = async (m, { conn, usedPrefix, isOwner, command, args, groupDb }) => {
   const { categorias, total, ordenFinal } = getOrdenActivo(isOwner, groupDb)
-
-  if (['roleplay', 'rol', 'reacciones'].includes(command)) {
-    return enviarSubmenu(conn, m, 'roleplay', isOwner, usedPrefix, groupDb, parsePage(args[0]))
-  }
 
   const numMatch = command.match(/^menu(\d+)$/)
   if (numMatch) {
@@ -165,7 +184,7 @@ const handler = async (m, { conn, usedPrefix, isOwner, command, args, groupDb })
   // acordarse ningún número de página.
   if (args[0]) {
     const tag = resolverCategoriaPorNombre(args[0])
-    if (tag && categorias[tag]?.length) return enviarSubmenu(conn, m, tag, isOwner, usedPrefix, groupDb, parsePage(args[1]))
+    if (tag && categorias[tag]?.length) return enviarSubmenu(conn, m, tag, isOwner, usedPrefix, groupDb)
     return m.reply(`*『 ❌ 』No encontré una categoría llamada "${args[0]}".*\n> Mirá los nombres disponibles con *${usedPrefix || '.'}menu*.`)
   }
 
@@ -194,15 +213,20 @@ const handler = async (m, { conn, usedPrefix, isOwner, command, args, groupDb })
 ${listaCategorias}
 *┗━━━━•❅•°•❈•°•❅•━━━━┛*`
 
-  // El diseño detallado se conserva, pero se envía por el mismo canal de
-  // texto que los submenús para no depender del envío de imágenes.
-  return m.reply(textoMenu)
+  const imageBuffer = await getRandomMenuImage()
+
+  await sendImageSafe(conn, m.chat, {
+    buffer: imageBuffer,
+    caption: textoMenu,
+    quoted: m,
+    logTag: 'MENU',
+  })
 }
 
 handler.help = ['menu']
 handler.tags = ['info']
 handler.command = [
-  'menu', 'help', 'ayuda', 'menú', 'roleplay', 'rol', 'reacciones',
+  'menu', 'help', 'ayuda', 'menú',
   ...Array.from({ length: 20 }, (_, i) => `menu${i + 1}`)
 ]
 

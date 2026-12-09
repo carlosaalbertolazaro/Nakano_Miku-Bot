@@ -1,6 +1,6 @@
 import { fetchRandomCard } from '../../lib/ygo.js'
 import UserDb from '../../lib/database/UserDb.js'
-import { fetchImageBuffer } from '../../lib/sendImageSafe.js'
+import { sendImageSafe } from '../../lib/sendImageSafe.js'
 
 const PACK_COST = 50
 
@@ -50,16 +50,12 @@ const handler = async (m, { conn, groupDb }) => {
     `> 💰 Sobre: -${PACK_COST} monedas (balance: ${user.coins})\n` +
     `> Usá *.deck* para ver tu colección.`
 
-  try {
-    const buffer = card.image ? await fetchImageBuffer(card.image) : null
-    if (buffer) {
-      await conn.sendMessage(m.chat, { image: buffer, caption }, { quoted: m })
-    } else {
-      await m.reply(caption)
-    }
-  } catch {
-    await m.reply(caption)
-  }
+  await sendImageSafe(conn, m.chat, {
+    url: card.image,
+    caption,
+    quoted: m,
+    logTag: 'CARTAS:sobre',
+  })
 }
 
 handler.help = ['sobre']

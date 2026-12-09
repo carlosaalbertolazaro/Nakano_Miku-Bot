@@ -1,6 +1,7 @@
 import UserDb from '../../lib/database/UserDb.js'
 import { RARITY_TIERS } from '../../lib/jikan.js'
-import { fetchImageBuffer } from '../../lib/sendImageSafe.js'
+import { getWaifuStats } from '../../lib/waifuBattle.js'
+import { sendImageSafe } from '../../lib/sendImageSafe.js'
 
 const handler = async (m, { conn, args, usedPrefix, command }) => {
   const idx = parseInt(args[0])
@@ -18,24 +19,22 @@ const handler = async (m, { conn, args, usedPrefix, command }) => {
 
   const label = RARITY_TIERS[character.rarity]?.label || character.rarity
   const fecha = new Date(character.claimedAt).toLocaleDateString('es')
+  const panel = getWaifuStats(character)
 
   const caption = `*『 ✨ 』${character.name}*\n\n` +
     `> 📺 Serie: ${character.series}\n` +
     `> ${label}\n` +
     `> 💖 ${character.favorites} favoritos en MAL\n` +
+    `> 🃏 ATK ${panel.atk} · DEF ${panel.def} · HP ${panel.hp}\n` +
     `> 📅 Reclamado: ${fecha}\n` +
     (character.malId ? `> 🔗 https://myanimelist.net/character/${character.malId}\n` : '')
 
-  try {
-    const buffer = character.image ? await fetchImageBuffer(character.image) : null
-    if (buffer) {
-      await conn.sendMessage(m.chat, { image: buffer, caption }, { quoted: m })
-    } else {
-      await m.reply(caption)
-    }
-  } catch {
-    await m.reply(caption)
-  }
+  await sendImageSafe(conn, m.chat, {
+    url: character.image,
+    caption,
+    quoted: m,
+    logTag: 'WAIFU:info',
+  })
 }
 
 handler.help = ['charinfo <numero>']
