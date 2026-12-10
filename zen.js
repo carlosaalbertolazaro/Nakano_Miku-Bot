@@ -13,6 +13,7 @@ import { startEventScheduler } from './lib/eventScheduler.js'
 import { startAiringScheduler } from './lib/animeAiringScheduler.js'
 import { startAternosScheduler } from './lib/aternosScheduler.js'
 import { setWatchdogHandler } from './lib/queue.js'
+import { patchConnectionMedia } from './lib/sendImageSafe.js'
 import { SESSION_PATH } from './lib/storagePaths.js'
 
 const pkg = baileysMod.default && Object.keys(baileysMod).length === 1 ? baileysMod.default : baileysMod
@@ -139,6 +140,10 @@ async function startBot() {
       return msg || undefined
     }
   })
+  // Completa mimetype/thumbnail/dimensiones de TODAS las imágenes salientes.
+  // Sin esto el fork sube imageMessage incompletos y WhatsApp los descarta.
+  patchConnectionMedia(conn)
+
 setWatchdogHandler(() => {
     console.log(chalk.bold.yellow('[WATCHDOG] Forzando cierre del socket para reconectar...'))
     conn.end(new Error('watchdog: reconexión forzada por timeouts repetidos'))
