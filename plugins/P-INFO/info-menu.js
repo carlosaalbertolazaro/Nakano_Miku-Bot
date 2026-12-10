@@ -192,10 +192,13 @@ const handler = async (m, { conn, usedPrefix, isOwner, command, args, groupDb })
   const prefix = usedPrefix || '.'
   const currentBotName = conn.botname || config.botName
 
+  // Líneas cortas a propósito: WhatsApp descarta captions de imagen de más de
+  // ~1024 caracteres. Con el texto anterior ("escribí .menu x" en cada línea)
+  // el menú principal quedaba en 1065 y desaparecía entero.
   const listaCategorias = ordenFinal.map((tag) => {
     const nombreCat = ETIQUETAS[tag] || ETIQUETAS.otros
     const n = categorias[tag]?.length || 0
-    return `> ${nombreCat} — ${n} comandos · escribí *${prefix}menu ${tag}*`
+    return `> ${nombreCat} — ${n} · *${prefix}menu ${tag}*`
   }).join('\n')
 
   const textoMenu =
