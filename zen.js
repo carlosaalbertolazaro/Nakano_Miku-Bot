@@ -143,6 +143,7 @@ async function startBot() {
   // Completa mimetype/thumbnail/dimensiones de TODAS las imágenes salientes.
   // Sin esto el fork sube imageMessage incompletos y WhatsApp los descarta.
   patchConnectionMedia(conn)
+  console.error(chalk.bold.green('[IMG:patch]'), 'aplicado a conn.sendMessage')
 
 setWatchdogHandler(() => {
     console.log(chalk.bold.yellow('[WATCHDOG] Forzando cierre del socket para reconectar...'))
