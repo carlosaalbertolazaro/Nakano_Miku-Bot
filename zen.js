@@ -116,6 +116,8 @@ async function getPairingNumber() {
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_PATH)
   const hadRegisteredSession = Boolean(state.creds.registered)
+  // Config: USE_PAIRING_CODE=false en Railway para usar QR (más confiable en IPs compartidas)
+  const usePairingCode = config.usePairingCode && process.env.USE_PAIRING_CODE !== 'false'
   console.error(chalk.bold.magenta('[START]'), 'Estado de sesión:', {
     registered: state.creds.registered,
     noiseKey: !!state.creds.noiseKey,
@@ -123,7 +125,7 @@ async function startBot() {
     paired: !!state.creds.paired,
     advSecret: !!state.creds.advSecret,
     sessionPath: SESSION_PATH,
-    usePairingCode: config.usePairingCode,
+    usePairingCode,
     envWhatsAppNumber: process.env.WHATSAPP_NUMBER ? 'SET' : 'NOT_SET',
     ownerNumber: config.ownerNumber,
   })
@@ -133,7 +135,7 @@ async function startBot() {
   const conn = makeWASocket({
     version,
     logger,
-    printQRInTerminal: !config.usePairingCode,
+    printQRInTerminal: !usePairingCode,
     browser: Browsers.ubuntu('Chrome'),
     keepAliveIntervalMs: 30000,
     connectTimeoutMs: 60000,
@@ -160,9 +162,6 @@ setWatchdogHandler(() => {
     console.log(chalk.bold.yellow('[WATCHDOG] Forzando cierre del socket para reconectar...'))
     conn.end(new Error('watchdog: reconexión forzada por timeouts repetidos'))
   })
-
-// Config: USE_PAIRING_CODE=false en Railway para usar QR (más confiable en IPs compartidas)
-const usePairingCode = config.usePairingCode && process.env.USE_PAIRING_CODE !== 'false'
 
 let pairingRequested = false
 let pairingRetries = 0
