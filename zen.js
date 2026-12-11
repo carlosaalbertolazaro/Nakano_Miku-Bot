@@ -175,6 +175,7 @@ setWatchdogHandler(() => {
       try {
         console.log(chalk.bold.cyan(`[VINCULACIÓN] Solicitando código para: +${numero}...`))
         const raw = await conn.requestPairingCode(numero)
+        console.error(chalk.bold.magenta('[VINCULACIÓN:RAW]'), 'Respuesta cruda:', JSON.stringify(raw))
         const code = raw?.match(/.{1,4}/g)?.join('-') ?? raw
         console.log(`\n${chalk.bold.yellowBright('╔═════════════════════════════════════════╗')}`)
         console.log(`${chalk.bold.yellowBright('║         CÓDIGO DE VINCULACIÓN           ║')}`)
@@ -188,8 +189,9 @@ setWatchdogHandler(() => {
         console.error(chalk.bold.yellow('Detalles:'), JSON.stringify({
           statusCode: e?.output?.statusCode,
           statusMessage: e?.output?.statusMessage,
+          payload: e?.output?.payload,
           message: e?.message,
-          stack: e?.stack?.split('\n').slice(0, 3).join(' | '),
+          stack: e?.stack?.split('\n').slice(0, 5).join(' | '),
         }, null, 2))
       }
     }, 4000)
