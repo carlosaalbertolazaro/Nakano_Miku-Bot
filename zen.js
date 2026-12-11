@@ -167,7 +167,14 @@ setWatchdogHandler(() => {
         console.log(chalk.bold.greenBright(`👉 Ingresá este código en WhatsApp:`))
         console.log(chalk.bold.white(`   Dispositivos vinculados > Vincular con número de teléfono (+${numero})\n`))
       } catch (e) {
-        console.error(chalk.bold.red('Error al solicitar código:'), e.message)
+        const errMsg = e?.output?.payload?.message || e?.output?.error?.message || e?.message || String(e)
+        console.error(chalk.bold.red('❌ Error al solicitar código de vinculación:'), errMsg)
+        console.error(chalk.bold.yellow('Detalles:'), JSON.stringify({
+          statusCode: e?.output?.statusCode,
+          statusMessage: e?.output?.statusMessage,
+          message: e?.message,
+          stack: e?.stack?.split('\n').slice(0, 3).join(' | '),
+        }, null, 2))
       }
     }, 4000)
   }
