@@ -116,6 +116,17 @@ async function getPairingNumber() {
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_PATH)
   const hadRegisteredSession = Boolean(state.creds.registered)
+  console.error(chalk.bold.magenta('[START]'), 'Estado de sesión:', {
+    registered: state.creds.registered,
+    noiseKey: !!state.creds.noiseKey,
+    identityKey: !!state.creds.identityKey,
+    paired: !!state.creds.paired,
+    advSecret: !!state.creds.advSecret,
+    sessionPath: SESSION_PATH,
+    usePairingCode: config.usePairingCode,
+    envWhatsAppNumber: process.env.WHATSAPP_NUMBER ? 'SET' : 'NOT_SET',
+    ownerNumber: config.ownerNumber,
+  })
   const { version } = await fetchLatestBaileysVersion()
   const logger = pino({ level: 'silent' })
 
@@ -151,6 +162,11 @@ setWatchdogHandler(() => {
   })
 
   let pairingRequested = false
+  console.error(chalk.bold.magenta('[START]'), 'Check pairing:', {
+    usePairingCode: config.usePairingCode,
+    registered: conn.authState.creds.registered,
+    willRequest: config.usePairingCode && !conn.authState.creds.registered,
+  })
   if (config.usePairingCode && !conn.authState.creds.registered) {
     const numero = await getPairingNumber()
     setTimeout(async () => {
