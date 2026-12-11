@@ -16,7 +16,7 @@
     "pm2:save": "pm2 save"
   },
   "dependencies": {
-    "@whiskeysockets/baileys": "github:itsliaaa/baileys#b07993d7d2b3dbd64899d5251388d441f3dae0c4",
+    "@whiskeysockets/baileys": "^7.2.1",
     "akinator-client": "^1.3.1",
     "awesome-phonenumber": "^6.10.0",
     "axios": "^1.6.8",
