@@ -229,6 +229,12 @@ if (usePairingCode && !conn.authState.creds.registered) {
   conn.ev.on('creds.update', saveCreds)
 
   conn.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
+    // QR code para vinculación (cuando USE_PAIRING_CODE=false)
+    if (qr) {
+      console.error(chalk.bold.magenta('[QR]'), 'Escaneá este código con WhatsApp → Dispositivos vinculados → Vincular dispositivo')
+      console.log(qr)
+    }
+
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
       const shouldReconnect = code !== DisconnectReason.loggedOut
