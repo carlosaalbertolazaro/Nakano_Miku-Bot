@@ -116,8 +116,9 @@ async function getPairingNumber() {
 async function startBot() {
   const { state, saveCreds } = await useMultiFileAuthState(SESSION_PATH)
   const hadRegisteredSession = Boolean(state.creds.registered)
-  // Config: USE_PAIRING_CODE=false en Railway para usar QR (más confiable en IPs compartidas)
-  const usePairingCode = config.usePairingCode && process.env.USE_PAIRING_CODE !== 'false'
+  // Pairing code por defecto (config.usePairingCode = true en config.js)
+  // Tiempo de conexión extendido (120s) para dar tiempo a ingresar el código
+  const usePairingCode = config.usePairingCode
   console.error(chalk.bold.magenta('[START]'), 'Estado de sesión:', {
     registered: state.creds.registered,
     noiseKey: !!state.creds.noiseKey,
@@ -135,10 +136,10 @@ async function startBot() {
   const conn = makeWASocket({
     version,
     logger,
-    printQRInTerminal: !usePairingCode,
+    printQRInTerminal: false,
     browser: Browsers.ubuntu('Chrome'),
     keepAliveIntervalMs: 30000,
-    connectTimeoutMs: 60000,
+    connectTimeoutMs: 120000,
     auth: {
       creds: state.creds,
       keys: makeCacheableSignalKeyStore(state.keys, logger),
@@ -194,7 +195,6 @@ console.error(chalk.bold.magenta('[START]'), 'Check pairing:', {
   usePairingCode,
   registered: conn.authState.creds.registered,
   willRequest: usePairingCode && !conn.authState.creds.registered,
-  envOverride: process.env.USE_PAIRING_CODE || 'none',
 })
 
 if (usePairingCode && !conn.authState.creds.registered) {
@@ -228,13 +228,7 @@ if (usePairingCode && !conn.authState.creds.registered) {
 
   conn.ev.on('creds.update', saveCreds)
 
-  conn.ev.on('connection.update', async ({ connection, lastDisconnect, qr }) => {
-    // QR code para vinculación (cuando USE_PAIRING_CODE=false)
-    if (qr) {
-      console.error(chalk.bold.magenta('[QR]'), 'Escaneá este código con WhatsApp → Dispositivos vinculados → Vincular dispositivo')
-      console.log(qr)
-    }
-
+  conn.ev.on('connection.update', async ({ connection, lastDisconnect }) => {
     if (connection === 'close') {
       const code = lastDisconnect?.error?.output?.statusCode
       const shouldReconnect = code !== DisconnectReason.loggedOut
