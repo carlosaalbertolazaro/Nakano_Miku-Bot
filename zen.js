@@ -161,41 +161,71 @@ setWatchdogHandler(() => {
     conn.end(new Error('watchdog: reconexión forzada por timeouts repetidos'))
   })
 
-  let pairingRequested = false
-  console.error(chalk.bold.magenta('[START]'), 'Check pairing:', {
-    usePairingCode: config.usePairingCode,
-    registered: conn.authState.creds.registered,
-    willRequest: config.usePairingCode && !conn.authState.creds.registered,
-  })
-  if (config.usePairingCode && !conn.authState.creds.registered) {
-    const numero = await getPairingNumber()
-    setTimeout(async () => {
-      if (pairingRequested || conn.authState.creds.registered) return
-      pairingRequested = true
-      try {
-        console.log(chalk.bold.cyan(`[VINCULACIÓN] Solicitando código para: +${numero}...`))
-        const raw = await conn.requestPairingCode(numero)
-        console.error(chalk.bold.magenta('[VINCULACIÓN:RAW]'), 'Respuesta cruda:', JSON.stringify(raw))
-        const code = raw?.match(/.{1,4}/g)?.join('-') ?? raw
-        console.log(`\n${chalk.bold.yellowBright('╔═════════════════════════════════════════╗')}`)
-        console.log(`${chalk.bold.yellowBright('║         CÓDIGO DE VINCULACIÓN           ║')}`)
-        console.log(`${chalk.bold.yellowBright('╚═════════════════════════════════════════╝')}`)
-        console.log(`\n  ${chalk.bold.bgGreen.white(`   ${code}   `)}\n`)
-        console.log(chalk.bold.greenBright(`👉 Ingresá este código en WhatsApp:`))
-        console.log(chalk.bold.white(`   Dispositivos vinculados > Vincular con número de teléfono (+${numero})\n`))
-      } catch (e) {
-        const errMsg = e?.output?.payload?.message || e?.output?.error?.message || e?.message || String(e)
-        console.error(chalk.bold.red('❌ Error al solicitar código de vinculación:'), errMsg)
-        console.error(chalk.bold.yellow('Detalles:'), JSON.stringify({
-          statusCode: e?.output?.statusCode,
-          statusMessage: e?.output?.statusMessage,
-          payload: e?.output?.payload,
-          message: e?.message,
-          stack: e?.stack?.split('\n').slice(0, 5).join(' | '),
-        }, null, 2))
+// Config: USE_PAIRING_CODE=false en Railway para usar QR (más confiable en IPs compartidas)
+const usePairingCode = config.usePairingCode && process.env.USE_PAIRING_CODE !== 'false'
+
+let pairingRequested = false
+let pairingRetries = 0
+const MAX_PAIRING_RETRIES = 5
+
+async function requestPairingWithBackoff(numero) {
+  for (let attempt = 1; attempt <= MAX_PAIRING_RETRIES; attempt++) {
+    try {
+      console.log(chalk.bold.cyan(`[VINCULACIÓN] Intento ${attempt}/${MAX_PAIRING_RETRIES} para +${numero}...`))
+      const raw = await conn.requestPairingCode(numero)
+      console.error(chalk.bold.magenta('[VINCULACIÓN:RAW]'), 'Respuesta cruda:', JSON.stringify(raw))
+      return raw
+    } catch (e) {
+      const isRateLimit = e?.output?.statusCode === 500 && String(e?.output?.payload?.message || '').includes('rate-overlimit')
+      const isTimeout = e?.output?.statusCode === 408
+      const errMsg = e?.output?.payload?.message || e?.output?.error?.message || e?.message || String(e)
+
+      if ((isRateLimit || isTimeout) && attempt < MAX_PAIRING_RETRIES) {
+        const waitMs = Math.min(5000 * Math.pow(2, attempt - 1), 60000) // 10s, 20s, 40s, 60s
+        console.error(chalk.bold.yellow(`[VINCULACIÓN] ${isRateLimit ? 'Rate limit' : 'Timeout'}, reintentando en ${waitMs / 1000}s...`))
+        await new Promise(r => setTimeout(r, waitMs))
+        continue
       }
-    }, 4000)
+      throw e
+    }
   }
+}
+
+console.error(chalk.bold.magenta('[START]'), 'Check pairing:', {
+  usePairingCode,
+  registered: conn.authState.creds.registered,
+  willRequest: usePairingCode && !conn.authState.creds.registered,
+  envOverride: process.env.USE_PAIRING_CODE || 'none',
+})
+
+if (usePairingCode && !conn.authState.creds.registered) {
+  const numero = await getPairingNumber()
+  setTimeout(async () => {
+    if (pairingRequested || conn.authState.creds.registered) return
+    pairingRequested = true
+    try {
+      const raw = await requestPairingWithBackoff(numero)
+      const code = raw?.match(/.{1,4}/g)?.join('-') ?? raw
+      console.log(`\n${chalk.bold.yellowBright('╔═════════════════════════════════════════╗')}`)
+      console.log(`${chalk.bold.yellowBright('║         CÓDIGO DE VINCULACIÓN           ║')}`)
+      console.log(`${chalk.bold.yellowBright('╚═════════════════════════════════════════╝')}`)
+      console.log(`\n  ${chalk.bold.bgGreen.white(`   ${code}   `)}\n`)
+      console.log(chalk.bold.greenBright(`👉 Ingresá este código en WhatsApp:`))
+      console.log(chalk.bold.white(`   Dispositivos vinculados > Vincular con número de teléfono (+${numero})\n`))
+    } catch (e) {
+      const errMsg = e?.output?.payload?.message || e?.output?.error?.message || e?.message || String(e)
+      console.error(chalk.bold.red('❌ Error al solicitar código de vinculación tras reintentos:'), errMsg)
+      console.error(chalk.bold.yellow('Detalles:'), JSON.stringify({
+        statusCode: e?.output?.statusCode,
+        statusMessage: e?.output?.statusMessage,
+        payload: e?.output?.payload,
+        message: e?.message,
+        stack: e?.stack?.split('\n').slice(0, 5).join(' | '),
+      }, null, 2))
+      console.error(chalk.bold.cyan('[VINCULACIÓN] Podés usar QR code: poné USE_PAIRING_CODE=false en Railway y redesplegá.'))
+    }
+  }, 4000)
+}
 
   conn.ev.on('creds.update', saveCreds)
 
